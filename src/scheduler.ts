@@ -5,7 +5,9 @@ import { TelegramNotifier } from './notifier';
 import { runJob } from './runner';
 import { jobEvents, JobEvents } from './events';
 
-function parseScheduleToCron(text: string): string {
+import { parseDurationToMs } from './utils';
+
+export function parseScheduleToCron(text: string): string {
   // If it already looks like a standard 5-part cron string, return it as-is
   if (/^([0-9*/,-]+)\s+([0-9*/,-]+)\s+([0-9*/,-]+)\s+([0-9*/,-]+)\s+([0-9*/,-]+)$/.test(text)) {
     return text;
@@ -32,23 +34,6 @@ function parseScheduleToCron(text: string): string {
   throw new Error(`Cannot parse schedule: '${text}'. Please use standard cron or supported English phrases (e.g. 'every day at 02:00', 'every hour', 'every 30 minutes').`);
 }
 
-function parseDelayToMs(text: string): number {
-  const lower = text.trim().toLowerCase();
-  const match = lower.match(/^(\d+)\s*(ms|millisecond|s|sec|second|m|min|minute|h|hour)s?$/);
-  
-  if (!match) return 0;
-  
-  const value = parseInt(match[1], 10);
-  const unit = match[2];
-  
-  if (unit.startsWith('ms') || unit.startsWith('milli')) return value;
-  if (unit.startsWith('s')) return value * 1000;
-  if (unit.startsWith('m')) return value * 60 * 1000;
-  if (unit.startsWith('h')) return value * 60 * 60 * 1000;
-  
-  return 0;
-}
-
 export function startScheduler(config: TelecronConfig) {
   const telegram = config.telegram || { bot_token: '', chat_id: '' };
   const notifier = new TelegramNotifier(telegram.bot_token, telegram.chat_id);
@@ -58,6 +43,8 @@ export function startScheduler(config: TelecronConfig) {
     console.log(pc.yellow('⚠️ No jobs found in configuration.'));
     return;
   }
+
+  const runningJobs = new Set<string>();
 
   // Track which dependencies have been met for each job
   const dependencyStatus = new Map<string, Set<string>>();
@@ -90,10 +77,17 @@ export function startScheduler(config: TelecronConfig) {
         if (tz) scheduleOpts.timezone = tz;
 
         cron.schedule(cronExpression, async () => {
+          if (runningJobs.has(jobName)) {
+            console.log(pc.yellow(`[Skip] Job '${jobName}' is already running. Skipping overlapping trigger.`));
+            return;
+          }
+          runningJobs.add(jobName);
           try {
             await runJob(jobName, jobConfig, notifier, config.timezone);
           } catch (err: any) {
             console.error(pc.red(`Unhandled error in job scheduler for ${jobName}: ${err.message}`));
+          } finally {
+            runningJobs.delete(jobName);
           }
         }, scheduleOpts);
 
@@ -118,7 +112,7 @@ export function startScheduler(config: TelecronConfig) {
           if (met.size === dependencies.length) {
             met.clear(); // Reset for next cycle
             
-            const delayMs = jobConfig.delay ? parseDelayToMs(jobConfig.delay) : 0;
+            const delayMs = jobConfig.delay ? parseDurationToMs(jobConfig.delay) : 0;
             if (delayMs > 0) {
               console.log(pc.gray(`[Chain] Dependency met for ${jobName}. Waiting ${jobConfig.delay}...`));
               await new Promise(r => setTimeout(r, delayMs));

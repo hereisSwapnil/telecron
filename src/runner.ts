@@ -5,6 +5,7 @@ import pc from 'picocolors';
 import { TelegramNotifier } from './notifier';
 import { JobConfig, getGlobalLogDir } from './config';
 import { jobEvents, JobEvents } from './events';
+import { parseDurationToMs, escapeHtml } from './utils';
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
@@ -15,20 +16,8 @@ function formatDuration(ms: number): string {
   return `${mins}m ${remSecs}s`;
 }
 
-function parseTimeoutToMs(text: string): number {
-  const match = text.trim().toLowerCase().match(/^(\d+)\s*(ms|millisecond|s|sec|second|m|min|minute|h|hour)s?$/);
-  if (!match) return 0;
-  const val = parseInt(match[1], 10);
-  const unit = match[2];
-  if (unit.startsWith('ms') || unit.startsWith('milli')) return val;
-  if (unit.startsWith('s')) return val * 1000;
-  if (unit.startsWith('m')) return val * 60 * 1000;
-  if (unit.startsWith('h')) return val * 60 * 60 * 1000;
-  return 0;
-}
-
 export async function runJob(jobName: string, jobConfig: JobConfig, notifier: TelegramNotifier, globalTimezone?: string) {
-  const displayName = jobConfig.name || jobName;
+  const displayName = escapeHtml(jobConfig.name || jobName);
   const startTime = Date.now();
   console.log(pc.cyan(`\n🚀 Starting job: ${pc.bold(displayName)}`));
   const tz = jobConfig.timezone || globalTimezone;
@@ -109,7 +98,7 @@ export async function runJob(jobName: string, jobConfig: JobConfig, notifier: Te
 
           let timeoutTimer: NodeJS.Timeout | null = null;
           if (task.timeout) {
-            const ms = parseTimeoutToMs(task.timeout);
+            const ms = parseDurationToMs(task.timeout);
             if (ms > 0) {
               timeoutTimer = setTimeout(() => {
                 console.log(pc.yellow(`\n⏱️ Task timeout reached (${task.timeout}). Killing...`));
@@ -148,7 +137,7 @@ export async function runJob(jobName: string, jobConfig: JobConfig, notifier: Te
         if (attempts >= maxAttempts) {
           const duration = formatDuration(Date.now() - taskStartTime);
           console.error(pc.red(`💥 Fatal error natively spawning ${taskName}: ${err.message}`));
-          const alertMsg = `<b>Name:</b> ${displayName} (${taskName})\n<b>Status:</b> 💥 Fatal Spawn Error\n<b>Duration:</b> ${duration}\n<b>Exception:</b> ${err.message}\n\n<i>by <a href="https://github.com/hereisSwapnil/telecron">telecron</a></i>`;
+          const alertMsg = `<b>Name:</b> ${displayName} (${escapeHtml(taskName)})\n<b>Status:</b> 💥 Fatal Spawn Error\n<b>Duration:</b> ${duration}\n<b>Exception:</b> ${escapeHtml(err.message)}\n\n<i>by <a href="https://github.com/hereisSwapnil/telecron">telecron</a></i>`;
           await notifier.sendMessage(alertMsg);
           jobEvents.emit(JobEvents.FAILURE, jobName);
           return; // Abort

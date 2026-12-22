@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "test": "npm run build && node --test dist/test/*.test.js",
     "start": "node dist/cli.js",
     "prepare": "npm run build"
   },
